@@ -3,4 +3,4 @@ body: Convert splat references through TypeSet MaxItems=1 blocks with one() per 
 time: 2026-11-12T04:50:00.000000Z
 custom:
     Component: converter
-    PR: "789"
+    PR: "837"
