@@ -2307,3 +2307,63 @@ func TestUnifyPreservesNestedElementTypes(t *testing.T) {
 		}),
 		unifyOrObject(map[string]cty.Value{"o": obj, "m": mp}))
 }
+
+// Attributes the program leaves unset arrive as null once the value has been
+// converted to the schema's object type. Inputs must omit them (so the schema
+// default or const applies and providers see the property as unset), while a
+// null carrying a dependency and state conversion keep them.
+func TestCtyToResourceInputsOmitsNull(t *testing.T) {
+	t.Parallel()
+
+	inner := &schema.ObjectType{Properties: []*schema.Property{
+		{Name: "image", Type: schema.StringType},
+		{Name: "gpuCount", Type: schema.IntType},
+		{Name: "mode", Type: schema.StringType, DefaultValue: &schema.DefaultValue{Value: "auto"}},
+		{Name: "kind", Type: schema.StringType, ConstValue: "Constant"},
+		{Name: "dep", Type: schema.StringType},
+	}}
+	res := &schema.Resource{
+		Token: "pkg:mod:Name",
+		InputProperties: []*schema.Property{
+			{Name: "containers", Type: &schema.MapType{ElementType: inner}},
+			{Name: "unset", Type: schema.StringType},
+		},
+		Properties: []*schema.Property{
+			{Name: "containers", Type: &schema.MapType{ElementType: inner}},
+			{Name: "unset", Type: schema.StringType},
+		},
+	}
+	val := cty.ObjectVal(map[string]cty.Value{
+		"containers": cty.MapVal(map[string]cty.Value{
+			"app": cty.ObjectVal(map[string]cty.Value{
+				"image":     cty.StringVal("nginx"),
+				"gpu_count": cty.NullVal(cty.Number),
+				"mode":      cty.NullVal(cty.String),
+				"kind":      cty.NullVal(cty.String),
+				"dep":       cty.NullVal(cty.String).Mark(eval.DepMark("urn:d")),
+			}),
+		}),
+		"unset": cty.NullVal(cty.String),
+	})
+
+	got, err := ctyToResourceInputs(val, res, nil, nil)
+	require.NoError(t, err)
+	app := got.Get("containers").AsMap().Get("app").AsMap()
+	assert.False(t, hasKey(app, "gpuCount"), "unset attribute must be omitted")
+	assert.Equal(t, property.New("nginx"), app.Get("image"))
+	assert.Equal(t, property.New("auto"), app.Get("mode"))
+	assert.Equal(t, property.New("Constant"), app.Get("kind"))
+	assert.True(t, hasKey(app, "dep"), "null with a dependency is kept")
+	assert.False(t, hasKey(got, "unset"))
+
+	// State conversion keeps nulls.
+	out, err := CtyToResourceOutputs(val, res, nil)
+	require.NoError(t, err)
+	assert.True(t, hasKey(out, "unset"))
+	assert.True(t, hasKey(out.Get("containers").AsMap().Get("app").AsMap(), "gpuCount"))
+}
+
+func hasKey(m property.Map, k string) bool {
+	_, ok := m.GetOk(k)
+	return ok
+}
