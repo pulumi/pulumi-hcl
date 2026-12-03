@@ -1,0 +1,6 @@
+kind: bug-fixes
+body: Omit unset attributes of object inputs instead of sending them to the provider as null
+time: 2026-12-02T08:00:00+01:00
+custom:
+  Component: language-host
+  PR: "857"
