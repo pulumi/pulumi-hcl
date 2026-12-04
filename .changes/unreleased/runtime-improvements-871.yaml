@@ -1,0 +1,6 @@
+kind: Improvements
+body: Suppress parser warnings from external (registry and remote) modules, which users cannot fix; warnings from the project and local modules are kept
+time: 2026-12-04T16:00:00+01:00
+custom:
+  Component: runtime
+  PR: "871"

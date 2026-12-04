@@ -974,7 +974,7 @@ Differences from Terraform to be aware of:
 
 ### Unsupported Features
 
-- **`backend`, `required_version`, `provider_meta`, `experiments`** — Accepted inside the `terraform` block but ignored with a warning; Pulumi manages state independently and tracks its own version constraints via `required_version_range` or a `language` block's `compatible_with { pulumi = ... }` argument, and language experiments have no Pulumi HCL equivalent.
+- **`backend`, `required_version`, `provider_meta`, `experiments`** — Accepted inside the `terraform` block but ignored with a warning; Pulumi manages state independently and tracks its own version constraints via `required_version_range` or a `language` block's `compatible_with { pulumi = ... }` argument, and language experiments have no Pulumi HCL equivalent. Warnings raised while parsing external modules (registry and remote sources, and modules they call) are suppressed, since they cannot be fixed locally; the project's own files and local (`./`, `../`, absolute) modules still warn.
 - **`cloud`** — Not accepted inside the `terraform` block at all. It is absent from the block's schema, so a `cloud` block is a parse error rather than a warning.
 - **WinRM connections** — Only `type = "ssh"` is supported in `connection` blocks.
 - **`List<Object>` empty vs null** — HCL block syntax cannot distinguish between an empty and null `List<Object>`, a known incompatibility with some Pulumi programs.

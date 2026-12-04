@@ -23,6 +23,7 @@ import (
 	"math"
 	"math/big"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -707,7 +708,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 
 	// Build the dependency graph with module inlining
-	g, diags := graph.BuildFromConfig(e.config, &moduleLoaderAdapter{e.moduleLoader}, e.workDir)
+	g, diags := graph.BuildFromConfig(e.config, newModuleLoaderAdapter(e.moduleLoader), e.workDir)
 	for _, diag := range diags {
 		if diag.Severity == hcl.DiagWarning {
 			contract.IgnoreError(e.warnf(ctx, "%s", diag.Error()))
@@ -4203,9 +4204,23 @@ func (e *Engine) resolveConfigResourceReference(ctx context.Context, val cty.Val
 // processModule processes a module call.
 // Terraform modules map to Pulumi component resources. The module's resources
 // become children of the component, and module outputs are collected for references.
-// moduleLoaderAdapter adapts modules.Loader to graph.ModuleLoader.
+// moduleLoaderAdapter adapts modules.Loader to graph.ModuleLoader. Warnings
+// from external modules (registry/remote sources and everything they call) are
+// dropped: they live in the module cache, so users cannot act on them.
 type moduleLoaderAdapter struct {
 	loader *modules.Loader
+	// externalDirs holds the directories of modules loaded from external sources.
+	externalDirs map[string]bool
+}
+
+func newModuleLoaderAdapter(loader *modules.Loader) *moduleLoaderAdapter {
+	return &moduleLoaderAdapter{loader: loader, externalDirs: map[string]bool{}}
+}
+
+// isLocalModuleSource reports whether source is a filesystem path rather than
+// a registry or remote address.
+func isLocalModuleSource(source string) bool {
+	return strings.HasPrefix(source, "./") || strings.HasPrefix(source, "../") || filepath.IsAbs(source)
 }
 
 func (a *moduleLoaderAdapter) LoadModule(module *ast.Module, workDir string) (*graph.LoadedModule, hcl.Diagnostics) {
@@ -4216,6 +4231,17 @@ func (a *moduleLoaderAdapter) LoadModule(module *ast.Module, workDir string) (*g
 	}
 	if diags.HasErrors() {
 		return nil, diags
+	}
+	// A local call made from inside an external module resolves into the cache.
+	if !isLocalModuleSource(module.Source) || a.externalDirs[workDir] {
+		a.externalDirs[loaded.SourcePath] = true
+		var kept hcl.Diagnostics
+		for _, d := range diags {
+			if d.Severity != hcl.DiagWarning {
+				kept = append(kept, d)
+			}
+		}
+		diags = kept
 	}
 	return &graph.LoadedModule{
 		Config:     loaded.Config,

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/graph"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/modules"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/parser"
@@ -41,7 +42,7 @@ func TestBuildPreservesModuleParserDiagnostics(t *testing.T) {
 	})
 	_, expected := parser.NewParser().ParseDirectory(dir)
 	require.True(t, expected.HasErrors())
-	g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader}, ".")
+	g, actual := graph.BuildFromConfig(root, newModuleLoaderAdapter(loader), ".")
 	require.Nil(t, g)
 	assert.Equal(t, expected, actual)
 	require.NotNil(t, actual[0].Subject)
@@ -68,7 +69,7 @@ module "b" {
 	require.Len(t, expected, 1)
 	require.False(t, expected.HasErrors())
 	for range 2 {
-		g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader}, ".")
+		g, actual := graph.BuildFromConfig(root, newModuleLoaderAdapter(loader), ".")
 		require.NotNil(t, g)
 		assert.Equal(t, expected, actual)
 	}
@@ -83,9 +84,51 @@ func TestBuildLocatesModuleResolutionFailure(t *testing.T) {
 	loader := modules.NewLoader(func(_, _, _ string) (string, string, error) {
 		return "", "", fmt.Errorf("module directory is unavailable")
 	})
-	g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader}, ".")
+	g, actual := graph.BuildFromConfig(root, newModuleLoaderAdapter(loader), ".")
 	require.Nil(t, g)
 	require.Len(t, actual, 1)
 	assert.Contains(t, actual[0].Detail, "module directory is unavailable")
 	assert.Equal(t, root.Modules["child"].DeclRange.Ptr(), actual[0].Subject)
+}
+
+func TestBuildDropsExternalModuleWarnings(t *testing.T) {
+	t.Parallel()
+	const versions = `terraform {
+  required_version = ">= 1.0"
+}`
+	external, local := t.TempDir(), t.TempDir()
+	// The external module's own local call resolves to a cached sibling.
+	nested := filepath.Join(external, "nested")
+	require.NoError(t, os.Mkdir(nested, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(external, "versions.tf"), []byte(versions), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(external, "main.tf"), []byte(`module "n" {
+  source = "./nested"
+}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(nested, "versions.tf"), []byte(versions), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(local, "versions.tf"), []byte(versions), 0o600))
+
+	dirs := map[string]string{
+		"terraform-aws-modules/iam/aws": external,
+		"./local":                       local,
+		"./nested":                      nested,
+	}
+	loader := modules.NewLoader(func(source, _, _ string) (string, string, error) {
+		return dirs[source], "", nil
+	})
+	build := func(src string) hcl.Diagnostics {
+		root, diags := parser.NewParser().ParseSource("root.hcl", []byte(src))
+		require.False(t, diags.HasErrors(), "%s", diags)
+		g, diags := graph.BuildFromConfig(root, newModuleLoaderAdapter(loader), ".")
+		require.NotNil(t, g)
+		return diags
+	}
+
+	assert.Empty(t, build(`module "iam" {
+  source = "terraform-aws-modules/iam/aws"
+}`))
+	diags := build(`module "l" {
+  source = "./local"
+}`)
+	require.Len(t, diags, 1)
+	assert.Contains(t, diags[0].Summary, "required_version")
 }
