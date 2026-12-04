@@ -1,0 +1,6 @@
+kind: Improvements
+body: Add `suppress_warnings` to a module's `pulumi` block to silence parser warnings from modules you cannot edit, such as registry modules
+time: 2026-12-04T20:10:00+01:00
+custom:
+  Component: runtime
+  PR: "873"
