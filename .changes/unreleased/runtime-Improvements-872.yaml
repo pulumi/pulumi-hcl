@@ -1,0 +1,6 @@
+kind: Improvements
+body: Install remote modules into `modules/v2` under `PULUMI_HOME` with `atomicinstall`
+time: 2026-12-04T00:00:00+00:00
+custom:
+  Component: runtime
+  PR: "872"
