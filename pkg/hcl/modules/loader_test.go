@@ -610,7 +610,7 @@ func TestFetchRemote_ConcurrentProcessesCloneOnce(t *testing.T) {
 		assert.NoErrorf(t, cmd.Wait(), "child %d: %s", i, outs[i].String())
 	}
 
-	entries, err := os.ReadDir(filepath.Join(cacheDir, "remote"))
+	entries, err := os.ReadDir(filepath.Join(cacheDir, "v2", "remote"))
 	require.NoError(t, err)
 	var clones []string
 	for _, e := range entries {
@@ -640,30 +640,6 @@ func TestFetchRemoteHelperProcess(t *testing.T) {
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(dir, "modules", "a", "main.tf"))
 	require.NoError(t, err, "clone incomplete after successful fetch")
-}
-
-// TestFetchRemote_RecoversFromInterruptedFetch seeds the cache with what a
-// fetch that died part-way leaves behind, and checks the next fetch succeeds.
-func TestFetchRemote_RecoversFromInterruptedFetch(t *testing.T) {
-	t.Parallel()
-
-	repo := initGitRepo(t, "modules/a/main.tf", `output "ok" { value = "a" }`)
-	git(t, repo, "tag", "v1")
-	r := newTestNetworkResolver(t, "http://invalid.example")
-	source := "git::file://" + repo + "?ref=v1"
-
-	pkgAddr, _, err := getmodules.NormalizePackageAddress(source)
-	require.NoError(t, err)
-	cacheDir := filepath.Join(r.cacheDir, "remote", hashSource(pkgAddr))
-	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
-	require.NoError(t, os.MkdirAll(cacheDir+".partial", 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(cacheDir+".partial", "stale"), nil, 0o600))
-
-	dir, err := r.fetchRemote(source, "remote")
-	require.NoError(t, err)
-	assert.Equal(t, cacheDir, dir)
-	assert.FileExists(t, filepath.Join(dir, "modules", "a", "main.tf"))
-	assert.NoDirExists(t, cacheDir+".partial")
 }
 
 func waitForFile(t *testing.T, path string) {

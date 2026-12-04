@@ -44,8 +44,8 @@ import (
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/parser"
 	"github.com/pulumi/pulumi-hcl/pkg/potel"
 	"github.com/pulumi/pulumi-hcl/vendored/getmodules"
+	"github.com/pulumi/pulumi/pkg/v3/util/atomicinstall"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/util/contract"
-	"github.com/pulumi/pulumi/sdk/v3/go/common/util/fsutil"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/workspace"
 )
 
@@ -57,9 +57,9 @@ import (
 // only gets away with because it installs modules sequentially. We hold this
 // lock to enforce that same single-flight contract.
 //
-// fetchMu guards process memory only. The per-cacheDir file lock in
-// fetchRemote guards the cache directory across processes, and is always
-// taken before fetchMu.
+// fetchMu guards process memory only. The atomicinstall store in fetchRemote
+// guards the cache directory across processes, and its lock is always taken
+// before fetchMu.
 var fetchMu sync.Mutex
 
 // Loader loads and parses module configurations.
@@ -278,7 +278,7 @@ func statDir(p string) (string, error) {
 }
 
 // fetchRemote normalizes source and downloads it (if not cached) into
-// cacheDir/kind/<hash>. Returns the populated cache directory.
+// cacheDir/v2/kind/<hash>. Returns the populated cache directory.
 func (l *networkResolver) fetchRemote(source, kind string) (string, error) {
 	pkgAddr, detectedSubdir, err := getmodules.NormalizePackageAddress(source)
 	if err != nil {
@@ -289,56 +289,26 @@ func (l *networkResolver) fetchRemote(source, kind string) (string, error) {
 			source, pkgAddr, detectedSubdir)
 	}
 
-	cacheDir := filepath.Join(l.cacheDir, kind, hashSource(pkgAddr))
-	if err := os.MkdirAll(filepath.Dir(cacheDir), 0o755); err != nil {
-		return "", fmt.Errorf("creating cache parent directory: %w", err)
-	}
-
 	// `pulumi install` runs one provider process per package, so sibling
-	// subdirectories of one repository fetch into this cacheDir from separate
-	// processes. The file lock serializes them, and the second one takes the
-	// cache-hit path below.
-	mu := fsutil.NewFileMutex(cacheDir + ".lock")
-	if err := mu.Lock(); err != nil {
-		return "", fmt.Errorf("locking module cache %s: %w", cacheDir, err)
-	}
-	defer func() { contract.IgnoreError(mu.Unlock()) }()
-
-	if dirHasFiles(cacheDir) {
-		return cacheDir, nil
-	}
-	// An empty cacheDir is a leftover from a failed fetch, and go-getter
-	// refuses to clone into an existing directory.
-	if err := os.RemoveAll(cacheDir); err != nil {
-		return "", fmt.Errorf("clearing stale cache dir %s: %w", cacheDir, err)
-	}
-
-	// Fetch into a sibling and rename it into place, so a fetch that dies
-	// part-way never leaves a cacheDir that a later run mistakes for a hit.
-	partial := cacheDir + ".partial"
-	if err := os.RemoveAll(partial); err != nil {
-		return "", fmt.Errorf("clearing partial fetch %s: %w", partial, err)
-	}
-	fetchMu.Lock()
-	err = l.fetcher.FetchPackage(context.Background(), partial, pkgAddr)
-	fetchMu.Unlock()
+	// subdirectories of one repository fetch into one entry from separate
+	// processes. The store serializes them, and the second one finds the entry
+	// installed. Other releases of pulumi-hcl can run on the same machine with
+	// a different cache layout in cacheDir/kind, so the store keeps its own
+	// "v2" root.
+	store := atomicinstall.NewStore(filepath.Join(l.cacheDir, "v2", kind))
+	dir, err := store.Install(context.Background(), hashSource(pkgAddr), func(ctx context.Context, dir string) error {
+		// go-getter clones only into a path that does not exist.
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+		fetchMu.Lock()
+		defer fetchMu.Unlock()
+		return l.fetcher.FetchPackage(ctx, dir, pkgAddr)
+	})
 	if err != nil {
-		contract.IgnoreError(os.RemoveAll(partial))
 		return "", fmt.Errorf("fetching module from %q: %w", pkgAddr, err)
 	}
-	if err := os.Rename(partial, cacheDir); err != nil {
-		return "", fmt.Errorf("publishing module cache %s: %w", cacheDir, err)
-	}
-	return cacheDir, nil
-}
-
-// dirHasFiles reports whether dir contains any entries.
-func dirHasFiles(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	return len(entries) > 0
+	return dir, nil
 }
 
 type networkResolver struct {
