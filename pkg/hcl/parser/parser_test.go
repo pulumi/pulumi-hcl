@@ -1421,3 +1421,24 @@ func TestTypeLabelNotIdentifierWarns(t *testing.T) {
 		})
 	}
 }
+
+func TestParseModuleSuppressWarnings(t *testing.T) {
+	t.Parallel()
+	parse := func(value string) (*ast.Module, hcl.Diagnostics) {
+		src := "module \"m\" {\n  source = \"./m\"\n  pulumi {\n    suppress_warnings = " + value + "\n  }\n}"
+		cfg, diags := NewParser().ParseSource("main.hcl", []byte(src))
+		return cfg.Modules["m"], diags
+	}
+
+	mod, diags := parse("true")
+	require.False(t, diags.HasErrors(), "%s", diags)
+	assert.True(t, mod.SuppressWarnings)
+
+	mod, diags = parse("false")
+	require.False(t, diags.HasErrors(), "%s", diags)
+	assert.False(t, mod.SuppressWarnings)
+
+	_, diags = parse("var.quiet")
+	require.True(t, diags.HasErrors())
+	assert.Equal(t, "Invalid suppress_warnings", diags[0].Summary)
+}
