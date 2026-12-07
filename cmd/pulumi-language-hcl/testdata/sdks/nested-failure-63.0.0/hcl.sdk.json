@@ -1,0 +1,9 @@
+{
+  "Name": "nested-failure",
+  "Kind": "resource",
+  "Version": "63.0.0",
+  "PluginDownloadURL": "",
+  "Checksums": null,
+  "Parameterization": null,
+  "ExtensionParameterization": null
+}
