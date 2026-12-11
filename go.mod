@@ -26,7 +26,7 @@ require (
 	github.com/mitchellh/go-homedir v1.1.0
 	github.com/opentofu/registry-address/v2 v2.0.0-20250611143131-d0a99bd8acdd
 	github.com/opentofu/svchost v0.0.0-20250610175836-86c9e5e3d8c8
-	github.com/pulumi/providertest v0.8.0
+	github.com/pulumi/providertest v0.9.0
 	github.com/pulumi/pulumi-go-provider v1.8.1
 	github.com/pulumi/pulumi-terraform-bridge/v3 v3.144.1-0.20261205075649-79ba0dad6782
 	github.com/pulumi/pulumi/pkg/v3 v3.280.0
