@@ -24,11 +24,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runtimePlugins are the resource plugins tfcompat programs resolve through
-// the engine at runtime (terraform_remote_state → terraform, dynamic provider
-// sources → terraform-provider, its local backend → local). Mirrors the set
-// ci.yml pre-installs.
-var runtimePlugins = []string{"terraform", "terraform-provider", "local"}
+// runtimePlugins are the plugins test programs resolve through the engine at
+// runtime, as "<kind>-<name>" plugin cache prefixes: terraform_remote_state →
+// terraform, dynamic provider sources → terraform-provider, its local backend
+// → local, and the YAML programs of mlctest → the yaml language runtime, which
+// the CLI does not bundle. Mirrors the set ci.yml pre-installs.
+var runtimePlugins = []string{
+	"resource-terraform", "resource-terraform-provider", "resource-local", "language-yaml",
+}
 
 // isolatedPulumiHome returns a fresh PULUMI_HOME whose plugin cache contains
 // only runtimePlugins, borrowed from the host cache. Resolving a dynamic TF
@@ -68,7 +71,7 @@ func isolatedPulumiHome(t *testing.T) string {
 			continue
 		}
 		// The version directory and its adjacent .lock file.
-		dir := "resource-" + name + "-v" + version.String()
+		dir := name + "-v" + version.String()
 		seedEntry(t, filepath.Join(hostDir, dir), filepath.Join(pluginsDir, dir))
 		if lock := dir + ".lock"; fileExists(filepath.Join(hostDir, lock)) {
 			seedEntry(t, filepath.Join(hostDir, lock), filepath.Join(pluginsDir, lock))
@@ -82,12 +85,13 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// highestPluginVersion returns the highest version of plugin name present in
-// the host cache entries, comparing semver with pre-releases included.
+// highestPluginVersion returns the highest version of plugin name, a
+// "<kind>-<name>" prefix, present in the host cache entries, comparing semver
+// with pre-releases included.
 func highestPluginVersion(entries []os.DirEntry, name string) (semver.Version, bool) {
 	var best semver.Version
 	found := false
-	prefix := "resource-" + name + "-v"
+	prefix := name + "-v"
 	for _, e := range entries {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
 			continue
