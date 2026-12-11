@@ -188,6 +188,11 @@ var expectedFailures = map[string]string{
 		" 'simple-invoke:index:myInvoke' must use an explicit provider (added in pulumi/pulumi#25403)",
 	"l2-component-output-value-input-deps": "the runtime does not support output value dependencies" +
 		" in component inputs: refs.x is not an OutputValue (added in v3.275.0)",
+	"l2-quoted-names": "HCL codegen renames property names that are not identifiers ('@top!' to 'top')," +
+		" but the runtime does not map them back: Missing required argument; The argument \"top\"" +
+		" is required, but no definition was found (added in v3.280.0)",
+	"l2-resource-failure-source-context": "the runtime does not send a source position when it registers" +
+		" a resource: expected source context for failing resource (added in v3.280.0)",
 }
 
 // expectedEjectFailures lists tests whose eject (HCL→PCL conversion) step is
