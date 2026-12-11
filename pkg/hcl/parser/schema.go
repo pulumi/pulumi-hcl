@@ -328,6 +328,7 @@ var pulumiModuleOptionsSchema = &hcl.BodySchema{
 	Attributes: []hcl.AttributeSchema{
 		{Name: "name"},
 		{Name: "protect"},
+		{Name: "suppress_warnings"},
 	},
 }
 
