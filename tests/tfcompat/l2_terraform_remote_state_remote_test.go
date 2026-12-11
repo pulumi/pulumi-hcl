@@ -48,6 +48,7 @@ const (
 // organization, hostname, token, and the workspace selectors are injected as
 // config vars so nothing sensitive is committed.
 func TestL2TerraformRemoteStateRemote(t *testing.T) {
+	t.Skip("TODO[https://github.com/pulumi/pulumi-hcl/issues/882]: Terraform HCP is down")
 	t.Parallel()
 
 	org := getEnv(t, "TFE_ORGANIZATION")
