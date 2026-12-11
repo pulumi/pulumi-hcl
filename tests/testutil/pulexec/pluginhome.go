@@ -24,11 +24,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runtimePlugins are the plugins test programs resolve through the engine at
-// runtime, as "<kind>-<name>" plugin cache prefixes: terraform_remote_state →
-// terraform, dynamic provider sources → terraform-provider, its local backend
-// → local, and the YAML programs of mlctest → the yaml language runtime, which
-// the CLI does not bundle. Mirrors the set ci.yml pre-installs.
+// runtimePlugins are the plugins tfcompat programs resolve through
+// the engine at runtime (terraform_remote_state → terraform, dynamic provider
+// sources → terraform-provider, its local backend → local). Mirrors the set
+// ci.yml pre-installs.
 var runtimePlugins = []string{
 	"resource-terraform", "resource-terraform-provider", "resource-local", "language-yaml",
 }
@@ -85,9 +84,8 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// highestPluginVersion returns the highest version of plugin name, a
-// "<kind>-<name>" prefix, present in the host cache entries, comparing semver
-// with pre-releases included.
+// highestPluginVersion returns the highest version of plugin name present in
+// the host cache entries, comparing semver with pre-releases included.
 func highestPluginVersion(entries []os.DirEntry, name string) (semver.Version, bool) {
 	var best semver.Version
 	found := false

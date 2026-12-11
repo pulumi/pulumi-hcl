@@ -105,9 +105,6 @@ jobs:
       - run: pulumi plugin install resource terraform 6.1.0
       - run: pulumi plugin install resource terraform-provider 1.5.1 # renovate: github-releases pulumi/pulumi-terraform-provider
       - run: pulumi plugin install resource local 0.1.6
-      # The CLI does not bundle the YAML language runtime, and tests that
-      # generate SDKs for YAML projects run with plugin acquisition disabled.
-      # Without a version, the CLI installs the YAML release that it pins.
       - run: pulumi plugin install language yaml
       - run: make bin/pulumi-language-hcl bin/pulumi-converter-hcl bin/pulumi-resource-hcl
       - run: echo "$PWD/bin" >> "$GITHUB_PATH"
