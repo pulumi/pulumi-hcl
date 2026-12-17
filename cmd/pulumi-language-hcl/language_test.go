@@ -193,6 +193,12 @@ var expectedFailures = map[string]string{
 		" is required, but no definition was found (added in v3.280.0)",
 	"l2-resource-failure-source-context": "the runtime does not send a source position when it registers" +
 		" a resource: expected source context for failing resource (added in v3.280.0)",
+	"l3-splat": "HCL writes `dataList = []` as zero nested blocks, which send no value, so the" +
+		" output is null: Splat of null value (https://github.com/pulumi/pulumi-hcl/issues/893," +
+		" cases added in v3.281.0)",
+	"l1-config-missing": "the runtime reports a missing variable in Terraform's words, not the Pulumi SDK's:" +
+		" \"\\n\" does not contain \"Missing required configuration variable 'l1-config-missing:plain'\"" +
+		" (added in v3.281.0)",
 }
 
 // expectedEjectFailures lists tests whose eject (HCL→PCL conversion) step is
