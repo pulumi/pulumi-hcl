@@ -718,7 +718,7 @@ func inputBodyFromProperties(r []*schema.Property, mapping *bridge.BodyMapping) 
 }
 
 func ctyToResourceInputs(val cty.Value, r *schema.Resource, attrExprs map[string]hcl.Expression, mapping *bridge.BodyMapping) (property.Map, error) {
-	return ctyToObject(r.Token, val, r.InputProperties, attrExprs, false /* already in a secret */, false /* plain */, mapping)
+	return ctyToObject(r.Token, val, r.InputProperties, attrExprs, false /* already in a secret */, false /* plain */, false /* keepNulls */, mapping)
 }
 
 // CtyToResourceOutputs converts a TF-shaped attributes object (e.g. decoded
@@ -734,7 +734,7 @@ func CtyToResourceOutputs(val cty.Value, r *schema.Resource, mapping *bridge.Bod
 		delete(attrs, "timeouts")
 		val = cty.ObjectVal(attrs)
 	}
-	return ctyToObject(r.Token, val, r.Properties, nil, false /* already in a secret */, false /* plain */, mapping)
+	return ctyToObject(r.Token, val, r.Properties, nil, false /* already in a secret */, false /* plain */, true /* keepNulls */, mapping)
 }
 
 // IDProperty returns the Pulumi property that models the TF `id` attribute —
@@ -751,7 +751,7 @@ func ctyToFunctionInputs(val cty.Value, r *schema.Function, attrExprs map[string
 	if r.Inputs != nil {
 		inputs = r.Inputs.Properties
 	}
-	return ctyToObject(r.Token, val, inputs, attrExprs, false /* already in a secret */, false /* plain */, mapping)
+	return ctyToObject(r.Token, val, inputs, attrExprs, false /* already in a secret */, false /* plain */, false /* keepNulls */, mapping)
 }
 
 // ResolvePulumiProperty picks the Pulumi property for a TF (snake_case) name,
@@ -769,10 +769,11 @@ func ResolvePulumiProperty(tfName string, props []*schema.Property, mapping *bri
 	return camelCaseFromSnakeCase(tfName, props)
 }
 
-// ctyToObject's attrExprs maps each attribute's HCL (snake_case) name to
+// ctyToObject's keepNulls keeps null attributes in the result (state
+// conversion); inputs drop them. attrExprs maps each attribute's HCL (snake_case) name to
 // its source expression; passing nil disables source-range error
 // reporting for this object's children.
-func ctyToObject(path string, val cty.Value, properties []*schema.Property, attrExprs map[string]hcl.Expression, alreadyInSecret, plain bool, mapping *bridge.BodyMapping) (property.Map, error) {
+func ctyToObject(path string, val cty.Value, properties []*schema.Property, attrExprs map[string]hcl.Expression, alreadyInSecret, plain, keepNulls bool, mapping *bridge.BodyMapping) (property.Map, error) {
 	seen := make(map[string]struct{})
 	result := map[string]property.Value{}
 	for it := val.ElementIterator(); it.Next(); {
@@ -789,6 +790,15 @@ func ctyToObject(path string, val cty.Value, properties []*schema.Property, attr
 			return property.Map{}, fmt.Errorf("could not find %q (translated from %q) in %q: %s",
 				puField, keyStr, path, strings.Join(paths, ", "))
 		}
+		// Converting to the schema's object type fills every optional
+		// attribute the program left out with null. For inputs, drop those so
+		// the provider sees the property as unset (and the schema default or
+		// const below applies). A null that carries marks (dependencies,
+		// secrets) is kept, and so is an explicit empty collection, which is
+		// not null until unwrapped below.
+		if !keepNulls && v.IsNull() && !v.IsMarked() {
+			continue
+		}
 		seen[puField] = struct{}{}
 		// A MaxItemsOne field still in TF shape (attribute-syntax assignment,
 		// state attributes) is a single-element collection; unwrap it to the
@@ -802,7 +812,7 @@ func ctyToObject(path string, val cty.Value, properties []*schema.Property, attr
 			}
 		}
 		result[puField], err = ctyToResourceProperty(keyStr, v, prop.Type, attrExprs[keyStr],
-			prop.Secret || alreadyInSecret, prop.Plain || plain, nestedMappingFor(prop.Name, mapping))
+			prop.Secret || alreadyInSecret, prop.Plain || plain, keepNulls, nestedMappingFor(prop.Name, mapping))
 		if err != nil {
 			return property.Map{}, err
 		}
@@ -887,16 +897,16 @@ func getDefault(path string, d *schema.DefaultValue, typ schema.Type) (property.
 // The DepMarks on val become the dependencies of the result. A plain value
 // cannot be an output, so when plain is true the result and everything
 // nested in it carry no dependencies, whatever the nested properties say.
-func ctyToResourceProperty(path string, val cty.Value, prop schema.Type, expr hcl.Expression, alreadyInSecret, plain bool, mapping *bridge.BodyMapping) (property.Value, error) {
+func ctyToResourceProperty(path string, val cty.Value, prop schema.Type, expr hcl.Expression, alreadyInSecret, plain, keepNulls bool, mapping *bridge.BodyMapping) (property.Value, error) {
 	val, deps := eval.UnmarkDeps(val)
-	v, err := ctyToResourcePropertyValue(path, val, prop, expr, alreadyInSecret, plain, mapping)
+	v, err := ctyToResourcePropertyValue(path, val, prop, expr, alreadyInSecret, plain, keepNulls, mapping)
 	if plain || len(deps) == 0 {
 		return v, err
 	}
 	return v.WithDependencies(append(v.Dependencies(), deps...)), err
 }
 
-func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, expr hcl.Expression, alreadyInSecret, plain bool, mapping *bridge.BodyMapping) (property.Value, error) {
+func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, expr hcl.Expression, alreadyInSecret, plain, keepNulls bool, mapping *bridge.BodyMapping) (property.Value, error) {
 	// A whole-resource reference (e.g. `handler = aws_lambda_function.fn`) is
 	// identified by its resourceMark; capture the URN before the unmark below
 	// strips it, so the *schema.ResourceType case can build a reference from it.
@@ -910,7 +920,7 @@ func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, ex
 		// the persistence concern that ephemerality exists to solve.
 		_, isEphemeral := marks[eval.EphemeralMark]
 		if (isSensitive || isEphemeral) && !alreadyInSecret {
-			v, err := ctyToResourceProperty(path, val, prop, expr, true, plain, mapping)
+			v, err := ctyToResourceProperty(path, val, prop, expr, true, plain, keepNulls, mapping)
 			return v.WithSecret(true), err
 		}
 	}
@@ -983,7 +993,7 @@ func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, ex
 		if !val.Type().IsObjectType() {
 			return property.Value{}, fmt.Errorf("expected object at %q, found %#v", path, val.Type())
 		}
-		m, err := ctyToObject(path, val, prop.Properties, attrExprsByKey(expr), alreadyInSecret, plain, mapping)
+		m, err := ctyToObject(path, val, prop.Properties, attrExprsByKey(expr), alreadyInSecret, plain, keepNulls, mapping)
 		return property.New(m), err
 	case *schema.ArrayType:
 		if !val.Type().IsListType() && !val.Type().IsSetType() && !val.Type().IsTupleType() {
@@ -998,7 +1008,7 @@ func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, ex
 			if i < len(elemExprs) {
 				sub = elemExprs[i]
 			}
-			convertedElem, err := ctyToResourceProperty(fmt.Sprintf("%s[%d]", path, i), elem, prop.ElementType, sub, alreadyInSecret, plain, mapping)
+			convertedElem, err := ctyToResourceProperty(fmt.Sprintf("%s[%d]", path, i), elem, prop.ElementType, sub, alreadyInSecret, plain, keepNulls, mapping)
 			if err != nil {
 				return property.Value{}, err
 			}
@@ -1014,7 +1024,7 @@ func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, ex
 		for it := val.ElementIterator(); it.Next(); {
 			k, elem := it.Element()
 			key := k.AsString()
-			convertedElem, err := ctyToResourceProperty(fmt.Sprintf("%s[%q]", path, key), elem, prop.ElementType, elemExprs[key], alreadyInSecret, plain, mapping)
+			convertedElem, err := ctyToResourceProperty(fmt.Sprintf("%s[%q]", path, key), elem, prop.ElementType, elemExprs[key], alreadyInSecret, plain, keepNulls, mapping)
 			if err != nil {
 				return property.Value{}, err
 			}
@@ -1039,7 +1049,7 @@ func ctyToResourcePropertyValue(path string, val cty.Value, prop schema.Type, ex
 			}
 			return property.Value{}, fmt.Errorf("%s: %w", summary, err)
 		} else if chosen != nil {
-			return ctyToResourceProperty(path, val, chosen, expr, alreadyInSecret, plain, mapping)
+			return ctyToResourceProperty(path, val, chosen, expr, alreadyInSecret, plain, keepNulls, mapping)
 		}
 		return ctyToPlainablePropertyValue(val, plain)
 	default:
