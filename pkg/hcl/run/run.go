@@ -707,7 +707,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 
 	// Build the dependency graph with module inlining
-	g, diags := graph.BuildFromConfig(e.config, &moduleLoaderAdapter{e.moduleLoader}, e.workDir)
+	g, diags := graph.BuildFromConfig(e.config, &moduleLoaderAdapter{loader: e.moduleLoader}, e.workDir)
 	for _, diag := range diags {
 		if diag.Severity == hcl.DiagWarning {
 			contract.IgnoreError(e.warnf(ctx, "%s", diag.Error()))
@@ -4206,6 +4206,9 @@ func (e *Engine) resolveConfigResourceReference(ctx context.Context, val cty.Val
 // moduleLoaderAdapter adapts modules.Loader to graph.ModuleLoader.
 type moduleLoaderAdapter struct {
 	loader *modules.Loader
+	// silenced holds the directories of modules whose warnings are suppressed
+	// by a suppress_warnings call or by an enclosing suppressed module.
+	silenced map[string]bool
 }
 
 func (a *moduleLoaderAdapter) LoadModule(module *ast.Module, workDir string) (*graph.LoadedModule, hcl.Diagnostics) {
@@ -4216,6 +4219,15 @@ func (a *moduleLoaderAdapter) LoadModule(module *ast.Module, workDir string) (*g
 	}
 	if diags.HasErrors() {
 		return nil, diags
+	}
+	if module.SuppressWarnings || a.silenced[workDir] {
+		if a.silenced == nil {
+			a.silenced = map[string]bool{}
+		}
+		a.silenced[loaded.SourcePath] = true
+		diags = slices.DeleteFunc(slices.Clone(diags), func(d *hcl.Diagnostic) bool {
+			return d.Severity == hcl.DiagWarning
+		})
 	}
 	return &graph.LoadedModule{
 		Config:     loaded.Config,

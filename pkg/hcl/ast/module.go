@@ -78,6 +78,10 @@ type Module struct {
 	// with count.index/each.key in scope.
 	Protect hcl.Expression
 
+	// SuppressWarnings drops the warnings raised while loading this module and
+	// every module it calls. It must be a literal because loading precedes evaluation.
+	SuppressWarnings bool
+
 	// DeclRange is the source range of the module block.
 	DeclRange hcl.Range
 }

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/graph"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/modules"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/parser"
@@ -41,7 +42,7 @@ func TestBuildPreservesModuleParserDiagnostics(t *testing.T) {
 	})
 	_, expected := parser.NewParser().ParseDirectory(dir)
 	require.True(t, expected.HasErrors())
-	g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader}, ".")
+	g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader: loader}, ".")
 	require.Nil(t, g)
 	assert.Equal(t, expected, actual)
 	require.NotNil(t, actual[0].Subject)
@@ -68,7 +69,7 @@ module "b" {
 	require.Len(t, expected, 1)
 	require.False(t, expected.HasErrors())
 	for range 2 {
-		g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader}, ".")
+		g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader: loader}, ".")
 		require.NotNil(t, g)
 		assert.Equal(t, expected, actual)
 	}
@@ -83,9 +84,60 @@ func TestBuildLocatesModuleResolutionFailure(t *testing.T) {
 	loader := modules.NewLoader(func(_, _, _ string) (string, string, error) {
 		return "", "", fmt.Errorf("module directory is unavailable")
 	})
-	g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader}, ".")
+	g, actual := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader: loader}, ".")
 	require.Nil(t, g)
 	require.Len(t, actual, 1)
 	assert.Contains(t, actual[0].Detail, "module directory is unavailable")
 	assert.Equal(t, root.Modules["child"].DeclRange.Ptr(), actual[0].Subject)
+}
+
+func TestBuildSuppressesWarningsOfMarkedModules(t *testing.T) {
+	t.Parallel()
+	const versions = `terraform {
+  required_version = ">= 1.0"
+}`
+	outer, nested, other := t.TempDir(), t.TempDir(), t.TempDir()
+	for dir, files := range map[string]map[string]string{
+		outer:  {"versions.tf": versions, "main.tf": "module \"n\" {\n  source = \"./nested\"\n}"},
+		nested: {"versions.tf": versions},
+		other:  {"versions.tf": versions},
+	} {
+		for name, content := range files {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+		}
+	}
+	dirs := map[string]string{"./outer": outer, "./nested": nested, "./other": other}
+	build := func(src string) hcl.Diagnostics {
+		root, diags := parser.NewParser().ParseSource("root.hcl", []byte(src))
+		require.False(t, diags.HasErrors(), "%s", diags)
+		loader := modules.NewLoader(func(source, _, _ string) (string, string, error) {
+			return dirs[source], "", nil
+		})
+		g, diags := graph.BuildFromConfig(root, &moduleLoaderAdapter{loader: loader}, ".")
+		require.NotNil(t, g)
+		return diags
+	}
+
+	// The marked call silences itself and the module it calls.
+	assert.Empty(t, build(`module "o" {
+  source = "./outer"
+  pulumi {
+    suppress_warnings = true
+  }
+}`))
+
+	// Unmarked calls keep warning, including when another call is marked.
+	diags := build(`module "o" {
+  source = "./outer"
+}
+module "x" {
+  source = "./other"
+  pulumi {
+    suppress_warnings = true
+  }
+}`)
+	require.Len(t, diags, 2)
+	for _, d := range diags {
+		assert.Contains(t, d.Summary, "required_version")
+	}
 }
