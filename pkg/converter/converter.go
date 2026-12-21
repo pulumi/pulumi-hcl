@@ -1465,8 +1465,18 @@ func (ft *fileTransformer) transformSplatExpr(e *hclsyntax.SplatExpr) hclwrite.T
 		elementProps, elementMapping = ft.splatElementProps(src.Traversal)
 	}
 
-	tokens = append(tokens, ft.transformSplatEach(e.Each, elementProps, elementMapping)...)
-	return tokens
+	each, block := ft.transformSplatEach(e.Each, elementProps, elementMapping)
+	if block == nil {
+		return append(tokens, each...)
+	}
+
+	// The elements end on a MaxItems=1 field, which the bridge flattens to
+	// one element or null, but which HCL reads as a list. A splat cannot
+	// write that list for each element, so a for expression writes it:
+	//
+	//	[for __key, __value in source[*] : (__value.field == null ? [] : [__value.field])]
+	ref := append(hclwrite.TokensForIdentifier("__value"), each...)
+	return buildForExprTokens(tokens, blockListTokens(block, ref))
 }
 
 // splatElementProps resolves the schema properties of the element type at the
@@ -1519,24 +1529,24 @@ func (ft *fileTransformer) splatElementProps(trav hcl.Traversal) ([]*schema.Prop
 // transformSplatEach transforms the "each" part of a splat expression,
 // producing tokens for the traversal after [*]. It uses schema properties
 // (when available) to do schema-aware name mapping via schemaAwareTraversalAttrs.
+// If the traversal ends on a MaxItems=1 field, block is its mapping, as for
+// [schemaAwareTraversalAttrs].
 func (ft *fileTransformer) transformSplatEach(
 	expr hclsyntax.Expression, elementProps []*schema.Property, elementMapping *bridge.BodyMapping,
-) hclwrite.Tokens {
+) (tokens hclwrite.Tokens, block *bridge.FieldMapping) {
 	switch e := expr.(type) {
 	case *hclsyntax.RelativeTraversalExpr:
-		tokens := ft.transformSplatEach(e.Source, elementProps, elementMapping)
-		// TODO[https://github.com/pulumi/pulumi-hcl/issues/729]: A splat whose
-		// elements end on a MaxItems=1 block reads a list of objects in PCL,
-		// where HCL reads a list of lists.
-		converted, _ := mapSteps(e.Traversal, elementProps, elementMapping)
-		return append(tokens, hclwrite.TokensForTraversal(converted)...)
+		tokens, _ = ft.transformSplatEach(e.Source, elementProps, elementMapping)
+		var converted hcl.Traversal
+		converted, block = mapSteps(e.Traversal, elementProps, elementMapping)
+		return append(tokens, hclwrite.TokensForTraversal(converted)...), block
 	case *hclsyntax.AnonSymbolExpr:
-		return nil
+		return nil, nil
 	default:
 		r := expr.Range()
 		return hclwrite.Tokens{
 			&hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: ft.srcBytes(r)},
-		}
+		}, nil
 	}
 }
 
