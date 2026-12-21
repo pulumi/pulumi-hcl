@@ -769,10 +769,10 @@ func (ft *fileTransformer) emitFile(
 
 			// Emit input properties first (skip resource option attributes).
 			for _, attr := range inputAttributes(block.Body, isResourceMeta) {
-				name, prop, nested := lookupProperty(attr.Name, res.InputProperties, mapping)
+				name, prop, _ := lookupProperty(attr.Name, res.InputProperties, mapping)
 				start := attr.Range().Start.Byte
 				ft.emitLeadingComments(blk.Body(), start)
-				value := ft.transformTypedExpr(attr.Expr, propertyType(prop), nested)
+				value := ft.transformFieldExpr(attr.Expr, propertyType(prop), mapping.Lookup(attr.Name))
 				blk.Body().SetAttributeRaw(name, ft.withTrailing(value, start))
 			}
 
@@ -951,10 +951,10 @@ func (ft *fileTransformer) emitFile(
 			}
 			mapping := ft.resolver.ProviderConfigBodyMapping(ctx, pkgName)
 			for _, attr := range inputAttributes(block.Body, isProviderMeta) {
-				name, prop, nested := lookupProperty(attr.Name, providerRes.InputProperties, mapping)
+				name, prop, _ := lookupProperty(attr.Name, providerRes.InputProperties, mapping)
 				start := attr.Range().Start.Byte
 				ft.emitLeadingComments(blk.Body(), start)
-				value := ft.transformTypedExpr(attr.Expr, propertyType(prop), nested)
+				value := ft.transformFieldExpr(attr.Expr, propertyType(prop), mapping.Lookup(attr.Name))
 				blk.Body().SetAttributeRaw(name, ft.withTrailing(value, start))
 			}
 			// Pulumi-specific provider options live in a nested `pulumi` block.
@@ -1312,6 +1312,47 @@ func propertyType(p *schema.Property) schema.Type {
 		return nil
 	}
 	return p.Type
+}
+
+// transformFieldExpr converts expr, which HCL assigns to the field fm with the
+// schema type t. fm may be nil.
+//
+// HCL assigns a list to a MaxItems=1 field, but the bridge flattens the field
+// to its one element, or to null. A list literal gives its one element, and a
+// reference to another MaxItems=1 field gives the value that the bridge
+// flattens that field to. Any other list goes through singleOrNone, which
+// gives its one element, or null when it is empty.
+func (ft *fileTransformer) transformFieldExpr(
+	expr hclsyntax.Expression, t schema.Type, fm *bridge.FieldMapping,
+) hclwrite.Tokens {
+	var nested *bridge.BodyMapping
+	if fm != nil {
+		nested = fm.Nested
+	}
+	if fm == nil || !fm.MaxItemsOne {
+		return ft.transformTypedExpr(expr, t, nested)
+	}
+	switch e := expr.(type) {
+	case *hclsyntax.TupleConsExpr:
+		switch len(e.Exprs) {
+		case 0:
+			return hclwrite.TokensForValue(cty.NullVal(cty.DynamicPseudoType))
+		case 1:
+			return ft.transformTypedExpr(e.Exprs[0], t, nested)
+		}
+		// More than one element is an error for HCL too, so the list is
+		// kept for the engine to report.
+		return ft.transformTypedExpr(expr, &schema.ArrayType{ElementType: t}, nested)
+	case *hclsyntax.LiteralValueExpr:
+		if e.Val.IsNull() {
+			return ft.transformTypedExpr(expr, t, nested)
+		}
+	}
+	if tokens, field := ft.flattenedRef(expr); field != nil {
+		return tokens
+	}
+	return hclwrite.TokensForFunctionCall("singleOrNone",
+		ft.transformTypedExpr(expr, &schema.ArrayType{ElementType: t}, nested))
 }
 
 // transformIndexExpr converts an HCL index expression (collection[key]) to PCL tokens.
@@ -2171,10 +2212,10 @@ func (ft *fileTransformer) invokeExprTokens(r hcl.Range, hclType, dsName string)
 	var argAttrs, optAttrs []hclwrite.ObjectAttrTokens
 	if body, ok := ft.dataBlocks[dataReferenceAt(r, hclType, dsName)]; ok {
 		for _, attr := range inputAttributes(body, isDataMeta) {
-			name, prop, nested := lookupProperty(attr.Name, inputProps, mapping)
+			name, prop, _ := lookupProperty(attr.Name, inputProps, mapping)
 			argAttrs = append(argAttrs, hclwrite.ObjectAttrTokens{
 				Name:  hclwrite.TokensForIdentifier(name),
-				Value: ft.transformTypedExpr(attr.Expr, propertyType(prop), nested),
+				Value: ft.transformFieldExpr(attr.Expr, propertyType(prop), mapping.Lookup(attr.Name)),
 			})
 		}
 		for _, attr := range sortedAttributes(body.Attributes) {
@@ -2323,10 +2364,10 @@ func (ft *fileTransformer) blocksToObjectAttrs(
 		for _, block := range g.blocks {
 			var objAttrs []hclwrite.ObjectAttrTokens
 			for _, attr := range sortedAttributes(block.Body.Attributes) {
-				attrName, prop, nested := lookupProperty(attr.Name, elemProps, elemMapping)
+				attrName, prop, _ := lookupProperty(attr.Name, elemProps, elemMapping)
 				objAttrs = append(objAttrs, hclwrite.ObjectAttrTokens{
 					Name:  hclwrite.TokensForIdentifier(attrName),
-					Value: ft.transformTypedExpr(attr.Expr, propertyType(prop), nested),
+					Value: ft.transformFieldExpr(attr.Expr, propertyType(prop), elemMapping.Lookup(attr.Name)),
 				})
 			}
 			objAttrs = append(objAttrs, ft.blocksToObjectAttrs(block.Body.Blocks, elemProps, elemMapping)...)

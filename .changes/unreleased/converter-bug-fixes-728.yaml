@@ -1,0 +1,6 @@
+kind: bug-fixes
+body: Convert any list assigned to a MaxItems=1 attribute, not only a list of objects, to the one element that the bridge flattens the attribute to
+time: 2026-12-21T10:30:00.000000Z
+custom:
+    Component: converter
+    PR: "728"
