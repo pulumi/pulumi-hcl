@@ -250,7 +250,7 @@ require (
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/pulumi/appdash v0.0.0-20231130102222-75f619a67231 // indirect
 	github.com/pulumi/inflector v0.2.1 // indirect
-	github.com/pulumi/pulumi-cloud-sdk/go v1.20261218.0 // indirect
+	github.com/pulumi/pulumi-cloud-sdk/go v1.20261221.0 // indirect
 	github.com/pulumi/pulumi-dotnet/pulumi-language-dotnet/v3 v3.122.1 // indirect
 	github.com/pulumi/pulumi-java v1.41.0 // indirect
 	github.com/pulumi/pulumi-yaml v1.41.1 // indirect
