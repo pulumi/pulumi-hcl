@@ -2037,6 +2037,22 @@ var cidrContainsFunc = function.New(&function.Spec{
 	},
 })
 
+// cidrWholeNumber reads a numeric argument that has to be a whole number.
+//
+// The plain (*big.Float).Int / Int64 conversions truncate, so
+// `cidrhost("10.0.1.0/24", 2.5)` quietly resolved to host 2. OpenTofu rejects
+// the same input with `Invalid value for "hostnum" parameter: value must be a
+// whole number.`, and a truncated host number points at a different machine
+// than the one the configuration asked for.
+func cidrWholeNumber(args []cty.Value, idx int) (*big.Int, error) {
+	f := args[idx].AsBigFloat()
+	if !f.IsInt() {
+		return nil, function.NewArgErrorf(idx, "value must be a whole number")
+	}
+	out, _ := f.Int(nil)
+	return out, nil
+}
+
 var cidrHostFunc = function.New(&function.Spec{
 	Params: []function.Parameter{
 		{Name: "prefix", Type: cty.String},
@@ -2045,7 +2061,10 @@ var cidrHostFunc = function.New(&function.Spec{
 	Type: function.StaticReturnType(cty.String),
 	Impl: func(args []cty.Value, retType cty.Type) (cty.Value, error) {
 		prefix := args[0].AsString()
-		hostnum, _ := args[1].AsBigFloat().Int(nil)
+		hostnum, err := cidrWholeNumber(args, 1)
+		if err != nil {
+			return cty.NilVal, err
+		}
 
 		_, network, err := ipaddr.ParseCIDR(prefix)
 		if err != nil {
@@ -2091,8 +2110,15 @@ var cidrSubnetFunc = function.New(&function.Spec{
 	},
 	Type: function.StaticReturnType(cty.String),
 	Impl: func(args []cty.Value, retType cty.Type) (cty.Value, error) {
-		newbits, _ := args[1].AsBigFloat().Int64()
-		netnum, _ := args[2].AsBigFloat().Int(nil)
+		newbitsInt, err := cidrWholeNumber(args, 1)
+		if err != nil {
+			return cty.NilVal, err
+		}
+		newbits := newbitsInt.Int64()
+		netnum, err := cidrWholeNumber(args, 2)
+		if err != nil {
+			return cty.NilVal, err
+		}
 
 		_, network, err := ipaddr.ParseCIDR(args[0].AsString())
 		if err != nil {
@@ -2132,12 +2158,19 @@ var cidrSubnetsFunc = function.New(&function.Spec{
 			return cty.ListValEmpty(cty.String), nil
 		}
 
-		firstNewbits, _ := newbitsArgs[0].AsBigFloat().Int64()
-		current, _ := cidr.PreviousSubnet(network, startPrefixLen+int(firstNewbits))
+		firstNewbits, err := cidrWholeNumber(args, 1)
+		if err != nil {
+			return cty.NilVal, err
+		}
+		current, _ := cidr.PreviousSubnet(network, startPrefixLen+int(firstNewbits.Int64()))
 
 		out := make([]cty.Value, len(newbitsArgs))
-		for i, arg := range newbitsArgs {
-			newbits, _ := arg.AsBigFloat().Int64()
+		for i := range newbitsArgs {
+			newbitsInt, err := cidrWholeNumber(args, i+1)
+			if err != nil {
+				return cty.NilVal, err
+			}
+			newbits := newbitsInt.Int64()
 			if newbits < 1 {
 				return cty.NilVal, function.NewArgErrorf(i+1, "must extend prefix by at least one bit")
 			}

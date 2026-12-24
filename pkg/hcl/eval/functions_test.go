@@ -1030,6 +1030,54 @@ func TestCidrHostOutOfRange(t *testing.T) {
 	assert.EqualError(t, err, "prefix of 24 does not accommodate a host numbered 256")
 }
 
+// TestCidrHostRejectsFractionalHostnum pins that `cidrhost` rejects a
+// fractional host number instead of truncating it, as OpenTofu does. Before
+// this, `cidrhost("10.0.1.0/24", 2.5)` silently returned the address of host 2.
+func TestCidrHostRejectsFractionalHostnum(t *testing.T) {
+	t.Parallel()
+	_, err := cidrHostFunc.Call([]cty.Value{
+		cty.StringVal("10.0.1.0/24"), cty.NumberFloatVal(2.5),
+	})
+	assert.EqualError(t, err, "value must be a whole number")
+
+	// The whole numbers on either side of 2.5 must keep working.
+	got, err := cidrHostFunc.Call([]cty.Value{cty.StringVal("10.0.1.0/24"), cty.NumberIntVal(2)})
+	require.NoError(t, err)
+	assert.Equal(t, cty.StringVal("10.0.1.2"), got)
+}
+
+// TestCidrSubnetRejectsFractionalArguments pins that `cidrsubnet` rejects a
+// fractional `newbits` or `netnum` for the same reason: truncating either one
+// silently allocates a different subnet than the configuration asked for.
+func TestCidrSubnetRejectsFractionalArguments(t *testing.T) {
+	t.Parallel()
+	_, err := cidrSubnetFunc.Call([]cty.Value{
+		cty.StringVal("172.16.0.0/16"), cty.NumberFloatVal(2.5), cty.NumberIntVal(1),
+	})
+	assert.EqualError(t, err, "value must be a whole number")
+
+	_, err = cidrSubnetFunc.Call([]cty.Value{
+		cty.StringVal("172.16.0.0/16"), cty.NumberIntVal(2), cty.NumberFloatVal(1.5),
+	})
+	assert.EqualError(t, err, "value must be a whole number")
+
+	got, err := cidrSubnetFunc.Call([]cty.Value{
+		cty.StringVal("172.16.0.0/16"), cty.NumberIntVal(2), cty.NumberIntVal(1),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, cty.StringVal("172.16.64.0/18"), got)
+}
+
+// TestCidrSubnetsRejectsFractionalNewbits pins the same check on the variadic
+// `cidrsubnets`, including that the error names the offending argument.
+func TestCidrSubnetsRejectsFractionalNewbits(t *testing.T) {
+	t.Parallel()
+	_, err := cidrSubnetsFunc.Call([]cty.Value{
+		cty.StringVal("10.0.0.0/8"), cty.NumberIntVal(8), cty.NumberFloatVal(4.5),
+	})
+	assert.EqualError(t, err, "value must be a whole number")
+}
+
 // TestCidrContainsAddressFamilyMismatch pins that `cidrcontains` errors, rather
 // than silently returning false, when the prefix and the candidate address are
 // of different address families, matching OpenTofu.
