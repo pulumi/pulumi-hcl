@@ -1,0 +1,6 @@
+kind: bug-fixes
+body: cidrhost, cidrsubnet and cidrsubnets now reject a fractional host, newbits or netnum argument instead of truncating it
+time: 2026-12-24T07:10:00Z
+custom:
+  Component: runtime
+  PR: 904
