@@ -1,0 +1,6 @@
+kind: bug-fixes
+body: Convert a splat whose elements end on a MaxItems=1 block to a list of lists, as HCL reads it
+time: 2026-12-21T11:00:00.000000Z
+custom:
+    Component: converter
+    PR: "729"

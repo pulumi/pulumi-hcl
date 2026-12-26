@@ -27,6 +27,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/pulumi/pulumi-hcl/pkg/codegen"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/ast"
+	"github.com/pulumi/pulumi-hcl/pkg/hcl/bridge"
 	"github.com/pulumi/pulumi-hcl/pkg/hcl/packages"
 	"github.com/pulumi/pulumi-hcl/tests/testutil/schemaloader"
 	"github.com/pulumi/pulumi-terraform-bridge/v3/pkg/tfbridge"
@@ -480,10 +481,40 @@ func TestTransformSplatExpr(t *testing.T) {
 		},
 	}
 
+	// Schema: my_res has "items" (list of blocks), and each item has
+	// "inner_block", a MaxItems=1 block that the bridge flattens to one object.
+	itemsSchema := map[string]*schema.Resource{
+		"my_res": {
+			Properties: []*schema.Property{
+				{Name: "items", Type: &schema.ArrayType{
+					ElementType: &schema.ObjectType{
+						Properties: []*schema.Property{
+							{Name: "innerBlock", Type: innerObj},
+						},
+					},
+				}},
+			},
+		},
+	}
+	itemsMapping := &bridge.BodyMapping{Fields: map[string]*bridge.FieldMapping{
+		"items": {
+			TFName: "items", PulumiName: "items", TFBlock: true,
+			Nested: &bridge.BodyMapping{Fields: map[string]*bridge.FieldMapping{
+				"inner_block": {
+					TFName: "inner_block", PulumiName: "innerBlock", TFBlock: true, MaxItemsOne: true,
+					Nested: &bridge.BodyMapping{Fields: map[string]*bridge.FieldMapping{
+						"nested_value": {TFName: "nested_value", PulumiName: "nestedValue"},
+					}},
+				},
+			}},
+		},
+	}}
+
 	tests := []struct {
 		name     string
 		hcl      string
 		schemas  map[string]*schema.Resource
+		mapping  *bridge.BodyMapping
 		expected string
 	}{
 		{
@@ -518,6 +549,22 @@ func TestTransformSplatExpr(t *testing.T) {
 			},
 			expected: `source.detail_items[*].nested_value`,
 		},
+		{
+			// HCL reads each inner_block as a list, so the result is a list
+			// of lists.
+			name:     "splat ending on a singular block",
+			hcl:      `value = my_res.source.items[*].inner_block`,
+			schemas:  itemsSchema,
+			mapping:  itemsMapping,
+			expected: `[for __key, __value in source.items[*] : (__value.innerBlock == null ? [] : [__value.innerBlock])]`,
+		},
+		{
+			name:     "splat through a singular block",
+			hcl:      `value = my_res.source.items[*].inner_block[0].nested_value`,
+			schemas:  itemsSchema,
+			mapping:  itemsMapping,
+			expected: `source.items[*].innerBlock.nestedValue`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -533,7 +580,7 @@ func TestTransformSplatExpr(t *testing.T) {
 			for hclType, res := range tt.schemas {
 				block := &ast.Resource{Type: hclType, Name: "source"}
 				config.Resources[ast.ResourceKey(hclType, "source")] = block
-				resources[block] = &packages.BoundResource{Schema: res}
+				resources[block] = &packages.BoundResource{Schema: res, Mapping: tt.mapping}
 			}
 			ft := &fileTransformer{
 				sources:       map[string][]byte{"test.tf": src},
@@ -547,7 +594,7 @@ func TestTransformSplatExpr(t *testing.T) {
 			require.Contains(t, body.Blocks[0].Body.Attributes, "value")
 
 			tokens := ft.transformExpr(body.Blocks[0].Body.Attributes["value"].Expr)
-			assert.Equal(t, tt.expected, string(tokens.Bytes()))
+			assert.Equal(t, tt.expected, string(hclwrite.Format(tokens.Bytes())))
 		})
 	}
 }
