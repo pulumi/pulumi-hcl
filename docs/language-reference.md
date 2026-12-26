@@ -601,14 +601,18 @@ attribute overrides the Pulumi logical name of each module instance
 overridden name also prefixes the derived names of everything inside the
 instance, and is visible to the module source as `pulumi.module.name`. Its
 `protect` attribute marks each instance's component resource protected in
-state.
+state. Its `suppress_warnings` attribute (a literal `true` or `false`, default
+`false`) drops the warnings raised while loading that module and every module
+it calls, such as the ignored `required_version` of a registry module you
+cannot edit.
 
 ```hcl
 module "vpc" {
   source = "./modules/vpc"
 
   pulumi {
-    name = "vpc-primary"
+    name              = "vpc-primary"
+    suppress_warnings = true
   }
 }
 ```

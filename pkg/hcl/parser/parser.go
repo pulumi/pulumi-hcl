@@ -1577,6 +1577,19 @@ func (p *Parser) parseModuleBlock(config *ast.Config, block *hcl.Block) hcl.Diag
 			if attr, ok := optContent.Attributes["protect"]; ok {
 				module.Protect = attr.Expr
 			}
+			if attr, ok := optContent.Attributes["suppress_warnings"]; ok {
+				val, valDiags := attr.Expr.Value(nil)
+				if !valDiags.HasErrors() && val.IsKnown() && !val.IsNull() && val.Type() == cty.Bool {
+					module.SuppressWarnings = val.True()
+				} else {
+					diags = append(diags, &hcl.Diagnostic{
+						Severity: hcl.DiagError,
+						Summary:  "Invalid suppress_warnings",
+						Detail:   "suppress_warnings must be the literal value true or false; it cannot reference variables or other expressions.",
+						Subject:  attr.Expr.Range().Ptr(),
+					})
+				}
+			}
 		}
 	}
 
